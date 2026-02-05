@@ -5,6 +5,6 @@ sslKeyFile = ".streamlit/key.pem"
 
 # 允许所有来源访问
 enableCORS = true
-port = 8501
+port = 8509
 address = "0.0.0.0"
 enableXsrfProtection = false

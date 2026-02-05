@@ -5,6 +5,9 @@
 import streamlit as st
 import os
 import time
+import subprocess
+import threading
+import psutil
 from datetime import datetime
 from audio_processor import AudioProcessor
 
@@ -41,6 +44,19 @@ if 'show_calendar' not in st.session_state:
     st.session_state.show_calendar = False
 if 'viewing_date' not in st.session_state:
     st.session_state.viewing_date = None
+# 添加实时转录相关状态变量
+if 'recording' not in st.session_state:
+    st.session_state.recording = False
+if 'transcription_file' not in st.session_state:
+    st.session_state.transcription_file = None
+if 'realtime_transcription' not in st.session_state:
+    st.session_state.realtime_transcription = ""
+if 'main_pid' not in st.session_state:
+    st.session_state.main_pid = None
+if 'main_output' not in st.session_state:
+    st.session_state.main_output = ""
+if 'main_error' not in st.session_state:
+    st.session_state.main_error = ""
 
 # 侧边栏配置
 with st.sidebar:
@@ -50,88 +66,201 @@ with st.sidebar:
     try:
         from audiorecorder import audiorecorder
         
-        st.info("点击下方按钮开始/停止录音")
-        audio = audiorecorder("开始录音", "停止录音", pause_prompt="暂停")
-        
-        if len(audio) > 0:
-            # 显示音频播放器
-            st.audio(audio.export().read(), format="audio/wav")
+        # 开始录音按钮
+        if not st.session_state.recording:
+          
             
-            # 添加处理按钮
-            if st.button("处理录音", type="primary", disabled=st.session_state.processing):
-                st.session_state.processing = True
+            # 尝试初始化录音组件
+            try:
+                audio = audiorecorder("开始录音", "停止录音", pause_prompt="暂停")
                 
-                # 获取音频字节
-                audio_bytes = audio.export().read()
-                
-                # 显示处理中状态
-                with st.spinner("正在处理音频..."):
-                    # 处理音频
-                    result = st.session_state.audio_processor.process_audio_file(audio_bytes)
+                if len(audio) > 0:
+                    # 显示音频播放器
+                    st.audio(audio.export().read(), format="audio/wav")
                     
-                    if result['success']:
-                        st.session_state.output_content = result['recognition_text']
-                        st.session_state.ai_response = result['ai_response']
-                        st.success("处理完成！")
-                    else:
-                        st.error(f"处理失败: {result.get('error', '未知错误')}")
+                    # 添加处理按钮
+                    if st.button("处理录音", type="primary", disabled=st.session_state.processing):
+                        st.session_state.processing = True
+                        
+                        # 获取音频字节
+                        audio_bytes = audio.export().read()
+                        
+                        # 显示处理中状态
+                        with st.spinner("正在处理音频..."):
+                            # 处理音频
+                            result = st.session_state.audio_processor.process_audio_file(audio_bytes)
+                            
+                            if result['success']:
+                                st.session_state.output_content = result['recognition_text']
+                                st.session_state.ai_response = result['ai_response']
+                                st.success("处理完成！")
+                            else:
+                                st.error(f"处理失败: {result.get('error', '未知错误')}")
+                        
+                        st.session_state.processing = False
+                        st.rerun()
+            except Exception as e:
+                st.warning(f"录音组件初始化失败: {e}")
+                st.info("请尝试使用文件上传模式")
+        else:
+            # 录音中状态
+            st.info("正在录音中...")
+            if st.button("停止录音", type="primary"):
+                # 使用信号发送停止命令
+                if 'main_pid' in st.session_state and st.session_state.main_pid:
+                    import os
+                    import signal
+                    try:
+                        # 发送SIGINT信号给main.py进程，与Ctrl+C效果相同
+                        os.kill(st.session_state.main_pid, signal.SIGINT)
+                        st.success("已发送停止录音信号，正在处理...")
+                    except Exception as e:
+                        st.error(f"发送停止信号失败: {e}")
+                        # 备用方案：创建停止信号文件
+                        with open('stop_recording.txt', 'w') as f:
+                            f.write('stop')
+                        st.warning("已使用备用方案发送停止信号")
+                else:
+                    # 备用方案：创建停止信号文件
+                    with open('stop_recording.txt', 'w') as f:
+                        f.write('stop')
+                    st.warning("已使用备用方案发送停止信号")
                 
-                st.session_state.processing = False
+                # 等待几秒钟让main.py处理停止信号
+                import time
+                # 增加等待时间，确保main.py有足够时间处理停止信号和保存文件
+                time.sleep(3)
+                
+                # 检查main.py进程是否仍在运行
+                if 'main_pid' in st.session_state and st.session_state.main_pid:
+                    import os
+                    import psutil
+                    try:
+                        # 检查进程是否存在
+                        process = psutil.Process(st.session_state.main_pid)
+                        if process.is_running():
+                            # 进程仍在运行，再次发送信号
+                            os.kill(st.session_state.main_pid, signal.SIGINT)
+                            st.warning("进程仍在运行，已再次发送停止信号")
+                            # 再等待一段时间
+                            time.sleep(2)
+                    except:
+                        pass
+                
+                # 更新录音状态
+                st.session_state.recording = False
+                # 强制页面重新渲染，显示录音结束状态
                 st.rerun()
     except ImportError:
         st.warning("audiorecorder 未安装，使用文件上传模式")
-        
-        # 备用方案：文件上传
-        st.info("请上传音频文件（WAV格式，16kHz，单声道）")
-        uploaded_file = st.file_uploader("选择音频文件", type=['wav', 'mp3', 'm4a'], key="audio_upload")
-        
-        if uploaded_file is not None:
-            # 显示音频播放器
-            st.audio(uploaded_file, format=f"audio/{uploaded_file.name.split('.')[-1]}")
+    
+    # 添加实时录音按钮（与app.py类似的实现）
+    if not st.session_state.recording:
+        if st.button("实时录音", type="primary"):
+            # 生成时间戳用于文件名
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            # 立即设置转录文件路径
+            st.session_state.transcription_file = f'data/TXT/out_{timestamp}.txt'
             
-            # 添加处理按钮
-            if st.button("处理音频", type="primary", disabled=st.session_state.processing):
-                st.session_state.processing = True
+            st.session_state.recording = True
+            st.session_state.output_content = ""
+            st.session_state.ai_response = ""
+            st.session_state.selected_file = None
+            st.session_state.selected_file_content = ""
+            # 添加实时转录结果状态
+            st.session_state.realtime_transcription = ""
+            
+            # 启动录音进程
+            def run_recognition():
+                # 运行main.py并获取进程对象，传递时间戳作为参数
+                # 使用更兼容的方式捕获输出，避免capture_output参数在旧Python版本中不可用的问题
+                process = subprocess.Popen(
+                    ["python", "main.py", timestamp], 
+                    stdout=subprocess.PIPE, 
+                    stderr=subprocess.PIPE, 
+                    text=True
+                )
+                # 保存进程PID到会话状态
+                st.session_state.main_pid = process.pid
+                # 等待进程结束
+                stdout, stderr = process.communicate()
+                # 打印main.py的输出，便于调试
+                print("=" * 80)
+                print("main.py 标准输出:")
+                print(stdout)
+                print("=" * 80)
+                print("main.py 标准错误:")
+                print(stderr)
+                print("=" * 80)
+                # 将输出保存到会话状态，以便在界面上显示
+                st.session_state.main_output = stdout
+                st.session_state.main_error = stderr
+                # 录音结束后更新状态
+                st.session_state.recording = False
+                # 清除PID
+                if 'main_pid' in st.session_state:
+                    del st.session_state.main_pid
+                print("run_recognition 函数执行完成")
+            
+            # 在后台线程中运行
+            thread = threading.Thread(target=run_recognition)
+            thread.daemon = True
+            thread.start()
+            # 强制页面重新渲染，显示录音中状态
+            st.rerun()
+    
+    # 始终显示文件上传选项作为备用方案
+    st.divider()
+
+    uploaded_file = st.file_uploader("选择音频文件", type=['wav', 'mp3', 'm4a'], key="audio_upload")
+    
+    if uploaded_file is not None:
+        # 显示音频播放器
+        st.audio(uploaded_file, format=f"audio/{uploaded_file.name.split('.')[-1]}")
+        
+        # 添加处理按钮
+        if st.button("处理音频", type="primary", disabled=st.session_state.processing):
+            st.session_state.processing = True
+            
+            # 读取音频字节
+            audio_bytes = uploaded_file.read()
+            
+            # 显示处理中状态
+            with st.spinner("正在处理音频..."):
+                # 如果不是WAV格式，需要转换
+                if not uploaded_file.name.endswith('.wav'):
+                    try:
+                        from pydub import AudioSegment
+                        import io
+                        
+                        # 根据文件格式选择加载方式
+                        file_format = uploaded_file.name.split('.')[-1]
+                        audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format=file_format)
+                        
+                        # 转换为16kHz单声道
+                        audio_segment = audio_segment.set_frame_rate(16000).set_channels(1)
+                        
+                        # 导出为WAV
+                        wav_io = io.BytesIO()
+                        audio_segment.export(wav_io, format='wav')
+                        audio_bytes = wav_io.getvalue()
+                    except Exception as e:
+                        st.error(f"音频转换失败: {e}")
+                        st.session_state.processing = False
+                        st.stop()
                 
-                # 读取音频字节
-                audio_bytes = uploaded_file.read()
+                # 处理音频
+                result = st.session_state.audio_processor.process_audio_file(audio_bytes)
                 
-                # 显示处理中状态
-                with st.spinner("正在处理音频..."):
-                    # 如果不是WAV格式，需要转换
-                    if not uploaded_file.name.endswith('.wav'):
-                        try:
-                            from pydub import AudioSegment
-                            import io
-                            
-                            # 根据文件格式选择加载方式
-                            file_format = uploaded_file.name.split('.')[-1]
-                            audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format=file_format)
-                            
-                            # 转换为16kHz单声道
-                            audio_segment = audio_segment.set_frame_rate(16000).set_channels(1)
-                            
-                            # 导出为WAV
-                            wav_io = io.BytesIO()
-                            audio_segment.export(wav_io, format='wav')
-                            audio_bytes = wav_io.getvalue()
-                        except Exception as e:
-                            st.error(f"音频转换失败: {e}")
-                            st.session_state.processing = False
-                            st.stop()
-                    
-                    # 处理音频
-                    result = st.session_state.audio_processor.process_audio_file(audio_bytes)
-                    
-                    if result['success']:
-                        st.session_state.output_content = result['recognition_text']
-                        st.session_state.ai_response = result['ai_response']
-                        st.success("处理完成！")
-                    else:
-                        st.error(f"处理失败: {result.get('error', '未知错误')}")
-                
-                st.session_state.processing = False
-                st.rerun()
+                if result['success']:
+                    st.session_state.output_content = result['recognition_text']
+                    st.session_state.ai_response = result['ai_response']
+                    st.success("处理完成！")
+                else:
+                    st.error(f"处理失败: {result.get('error', '未知错误')}")
+            
+            st.session_state.processing = False
+            st.rerun()
     
     st.divider()
     
@@ -141,81 +270,146 @@ with st.sidebar:
         st.session_state.viewing_date = None
         st.rerun()
     
-    st.divider()
+   
     
-    # 显示文件列表 - 使用expander实现折叠展开
-    with st.expander("📝 语音识别文件", expanded=True):
-        # 确保data/TXT文件夹存在
-        if not os.path.exists('data/TXT'):
-            os.makedirs('data/TXT', exist_ok=True)
-        # 获取所有.txt文件
-        out_files = [f for f in os.listdir('data/TXT') if f.endswith('.txt')]
-        # 按文件名排序（时间戳倒序）
-        out_files.sort(reverse=True)
+    # 添加合并文件部分
+    with st.expander("📦记录文件", expanded=True):
+        # 确保必要的目录存在
+        for dir_name in ['data/TXT', 'data/WAV', 'data/MD']:
+            if not os.path.exists(dir_name):
+                os.makedirs(dir_name, exist_ok=True)
         
-        if out_files:
-            for file in out_files:
-                if st.button(f"{file}", key=f"out_{file}"):
-                    # 读取文件内容
-                    with open(f'data/TXT/{file}', 'r', encoding='utf-8') as f:
-                        content = f.read()
-                    # 更新状态
-                    st.session_state.selected_file = file
-                    st.session_state.selected_file_content = content
-                    # 清空其他状态
-                    st.session_state.output_content = ""
-                    st.session_state.ai_response = ""
-                    st.session_state.show_calendar = False
-                    st.session_state.viewing_date = None
-                    st.rerun()
-        else:
-            st.info("暂无语音识别文件")
+        # 获取所有文件并按时间戳分组
+        def get_merged_files():
+            # 获取所有文件
+            txt_files = [f for f in os.listdir('data/TXT') if f.endswith('.txt')]
+            wav_files = [f for f in os.listdir('data/WAV') if f.endswith('.wav')]
+            md_files = [f for f in os.listdir('data/MD') if f.endswith('.md')]
+            
+            # 提取时间戳
+            def extract_timestamp(filename):
+                # 从文件名中提取时间戳部分
+                # 假设文件名格式为：out_20250125_110000.txt
+                parts = filename.split('_')
+                if len(parts) >= 3:
+                    timestamp_part = f"{parts[1]}_{parts[2].split('.')[0]}"
+                    return timestamp_part
+                return None
+            
+            # 读取md文件（AI总结）内容，提取前几个字符作为标题
+            def get_file_title(files):
+                try:
+                    # 优先使用md文件（AI总结）内容
+                    if 'md' in files:
+                        md_file = files['md']
+                        with open(f'data/MD/{md_file}', 'r', encoding='utf-8') as f:
+                            content = f.read().strip()
+                    # 如果没有md文件，使用txt文件内容
+                    elif 'txt' in files:
+                        txt_file = files['txt']
+                        with open(f'data/TXT/{txt_file}', 'r', encoding='utf-8') as f:
+                            content = f.read().strip()
+                    else:
+                        return "无标题"
+                    
+                    # 提取标题，限制在六个字以内
+                    if content:
+                        # 移除换行符和多余空格
+                        clean_content = ' '.join(content.split())
+                        # 截取前六个字
+                        title = clean_content[:6]
+                        # 如果标题为空，使用默认值
+                        if not title:
+                            title = "无标题"
+                        return title
+                    return "无标题"
+                except:
+                    return "无标题"
+            
+            # 按时间戳分组
+            timestamp_groups = {}
+            
+            # 处理txt文件
+            for txt_file in txt_files:
+                timestamp = extract_timestamp(txt_file)
+                if timestamp:
+                    if timestamp not in timestamp_groups:
+                        timestamp_groups[timestamp] = {}
+                    timestamp_groups[timestamp]['txt'] = txt_file
 
-    with st.expander("🎵 音频文件", expanded=True):
-        # 确保data/WAV文件夹存在
-        if not os.path.exists('data/WAV'):
-            os.makedirs('data/WAV', exist_ok=True)
-        # 获取所有.wav文件
-        audio_files = [f for f in os.listdir('data/WAV') if f.endswith('.wav')]
-        # 按文件名排序（时间戳倒序）
-        audio_files.sort(reverse=True)
-        
-        if audio_files:
-            for file in audio_files:
-                if st.button(f"{file}", key=f"audio_{file}"):
-                    # 读取文件内容
-                    with open(f'data/WAV/{file}', 'rb') as f:
-                        audio_content = f.read()
-                    # 更新状态
-                    st.session_state.selected_file = file
-                    st.session_state.selected_file_content = audio_content
-                    # 清空其他状态
-                    st.session_state.output_content = ""
-                    st.session_state.ai_response = ""
-                    st.session_state.show_calendar = False
-                    st.session_state.viewing_date = None
-                    st.rerun()
-        else:
-            st.info("暂无音频文件")
+            # 处理wav文件
+            for wav_file in wav_files:
+                timestamp = extract_timestamp(wav_file)
+                if timestamp:
+                    if timestamp not in timestamp_groups:
+                        timestamp_groups[timestamp] = {}
+                    timestamp_groups[timestamp]['wav'] = wav_file
 
-    with st.expander("🤖 AI总结文件", expanded=True):
-        # 确保data/MD文件夹存在
-        if not os.path.exists('data/MD'):
-            os.makedirs('data/MD', exist_ok=True)
-        # 获取所有.md文件
-        cord_files = [f for f in os.listdir('data/MD') if f.endswith('.md')]
-        # 按文件名排序（时间戳倒序）
-        cord_files.sort(reverse=True)
+            # 处理md文件
+            for md_file in md_files:
+                timestamp = extract_timestamp(md_file)
+                if timestamp:
+                    if timestamp not in timestamp_groups:
+                        timestamp_groups[timestamp] = {}
+                    timestamp_groups[timestamp]['md'] = md_file
+
+            # 为每个时间戳组生成标题
+            for timestamp, files in timestamp_groups.items():
+                # 存储文件标题（优先使用AI总结内容）
+                timestamp_groups[timestamp]['title'] = get_file_title(files)
+            
+            # 转换为列表并排序（时间戳倒序）
+            merged_files = []
+            for timestamp, files in timestamp_groups.items():
+                if 'txt' in files or 'wav' in files or 'md' in files:
+                    merged_files.append((timestamp, files))
+            
+            # 按时间戳倒序排序
+            merged_files.sort(key=lambda x: x[0], reverse=True)
+            
+            return merged_files
         
-        if cord_files:
-            for file in cord_files:
-                if st.button(f"{file}", key=f"cord_{file}"):
-                    # 读取文件内容
-                    with open(f'data/MD/{file}', 'r', encoding='utf-8') as f:
-                        content = f.read()
-                    # 更新状态
-                    st.session_state.selected_file = file
-                    st.session_state.selected_file_content = content
+        # 获取合并文件列表
+        merged_files = get_merged_files()
+        
+        if merged_files:
+            for timestamp, files in merged_files:
+                # 从txt文件中提取文件名前缀作为显示名称
+                display_name = f"📦 合并文件_{timestamp}"
+                if 'txt' in files:
+                    txt_filename = files['txt']
+                    # 提取前缀（最后两个下划线之前的部分）
+                    parts = txt_filename.split('_')
+                    if len(parts) >= 3:
+                        # 排除最后两个部分（日期和时间）
+                        file_prefix = '_'.join(parts[:-2])
+                        display_name = f"📦 {file_prefix}"
+                elif 'wav' in files:
+                    wav_filename = files['wav']
+                    parts = wav_filename.split('_')
+                    if len(parts) >= 3:
+                        file_prefix = '_'.join(parts[:-2])
+                        display_name = f"📦 {file_prefix}"
+                elif 'md' in files:
+                    md_filename = files['md']
+                    parts = md_filename.split('_')
+                    if len(parts) >= 3:
+                        file_prefix = '_'.join(parts[:-2])
+                        display_name = f"📦 {file_prefix}"
+                
+                # 构建合并文件标识，使用与实际文件相同的前缀
+                merged_file_id = f"merged_{timestamp}"
+                if 'txt' in files:
+                    txt_filename = files['txt']
+                    parts = txt_filename.split('_')
+                    if len(parts) >= 3:
+                        file_prefix = '_'.join(parts[:-2])
+                        merged_file_id = f"{file_prefix}_{timestamp}"
+                
+                if st.button(f"{display_name} ", key=f"merged_{timestamp}"):
+                    # 更新状态，存储合并文件信息
+                    st.session_state.selected_file = merged_file_id
+                    st.session_state.selected_file_content = files
                     # 清空其他状态
                     st.session_state.output_content = ""
                     st.session_state.ai_response = ""
@@ -223,10 +417,31 @@ with st.sidebar:
                     st.session_state.viewing_date = None
                     st.rerun()
         else:
-            st.info("暂无AI回复文件")
+            st.info("暂无合并文件")
 
 # 主界面
-if st.session_state.processing:
+if st.session_state.recording:
+    # 实时转录结果显示
+    st.subheader("📝 实时语音转录")
+    
+    # 读取并显示转录结果
+    if st.session_state.transcription_file and os.path.exists(st.session_state.transcription_file):
+        try:
+            with open(st.session_state.transcription_file, 'r', encoding='utf-8') as f:
+                content = f.read()
+            if content != st.session_state.realtime_transcription:
+                st.session_state.realtime_transcription = content
+                print(f"更新转录结果: {content}")
+        except Exception as e:
+            print(f"读取转录文件时出错: {e}")
+    
+    # 显示转录结果
+    st.text_area("转录结果", value=st.session_state.realtime_transcription, height=300)
+    
+    # 添加自动刷新机制
+    time.sleep(0.5)  # 短暂延迟，避免刷新过快
+    st.rerun()
+elif st.session_state.processing:
     st.info("⏳ 正在处理音频，请稍候...")
 elif st.session_state.show_calendar:
     # 日历界面（复用原有代码）
@@ -435,26 +650,94 @@ elif st.session_state.viewing_date:
 
 elif st.session_state.selected_file:
     # 显示选中的文件内容
-    st.header(f"📝 {st.session_state.selected_file}")
-    
-    # 根据文件类型显示内容
-    if st.session_state.selected_file.endswith('.md'):
-        st.markdown(st.session_state.selected_file_content)
-        mime_type = "text/markdown"
-    elif st.session_state.selected_file.endswith('.wav'):
-        st.audio(st.session_state.selected_file_content, format="audio/wav")
-        mime_type = "audio/wav"
+    # 检查是否为合并文件（通过检查 selected_file_content 是否为字典且包含文件类型键）
+    if isinstance(st.session_state.selected_file_content, dict) and ('txt' in st.session_state.selected_file_content or 'wav' in st.session_state.selected_file_content or 'md' in st.session_state.selected_file_content):
+        # 处理合并文件
+        merged_files = st.session_state.selected_file_content
+        title = merged_files.get('title', st.session_state.selected_file)
+        st.header(f"📦 {title}")
+        
+        # 获取合并的文件信息
+        
+        # 依次显示音频文件、txt文件、md文件
+        # 1. 显示音频文件
+        if 'wav' in merged_files:
+            st.subheader("🎵 音频文件")
+            wav_file = merged_files['wav']
+            try:
+                with open(f'data/WAV/{wav_file}', 'rb') as f:
+                    audio_content = f.read()
+                st.audio(audio_content, format="audio/wav")
+                
+                # 添加下载按钮
+                st.download_button(
+                    label=f"下载音频 {wav_file}",
+                    data=audio_content,
+                    file_name=wav_file,
+                    mime="audio/wav"
+                )
+            except Exception as e:
+                st.error(f"无法加载音频文件: {e}")
+        
+        # 2. 显示txt文件
+        if 'txt' in merged_files:
+            st.subheader("📝 文本文件")
+            txt_file = merged_files['txt']
+            try:
+                with open(f'data/TXT/{txt_file}', 'r', encoding='utf-8') as f:
+                    txt_content = f.read()
+                st.text_area("文件内容", txt_content, height=300)
+                
+                # 添加下载按钮
+                st.download_button(
+                    label=f"下载文本 {txt_file}",
+                    data=txt_content,
+                    file_name=txt_file,
+                    mime="text/plain"
+                )
+            except Exception as e:
+                st.error(f"无法加载文本文件: {e}")
+        
+        # 3. 显示md文件
+        if 'md' in merged_files:
+            st.subheader("🤖 AI分析文件")
+            md_file = merged_files['md']
+            try:
+                with open(f'data/MD/{md_file}', 'r', encoding='utf-8') as f:
+                    md_content = f.read()
+                st.markdown(md_content)
+                
+                # 添加下载按钮
+                st.download_button(
+                    label=f"下载AI分析 {md_file}",
+                    data=md_content,
+                    file_name=md_file,
+                    mime="text/markdown"
+                )
+            except Exception as e:
+                st.error(f"无法加载AI分析文件: {e}")
     else:
-        st.text_area("文件内容", st.session_state.selected_file_content, height=400)
-        mime_type = "text/plain"
-    
-    # 添加下载按钮
-    st.download_button(
-        label=f"下载 {st.session_state.selected_file}",
-        data=st.session_state.selected_file_content,
-        file_name=st.session_state.selected_file,
-        mime=mime_type
-    )
+        # 处理单个文件
+        st.header(f"📝 {st.session_state.selected_file}")
+        
+        # 根据文件类型显示内容
+        if st.session_state.selected_file.endswith('.md'):
+            st.markdown(st.session_state.selected_file_content)
+            mime_type = "text/markdown"
+        elif st.session_state.selected_file.endswith('.wav'):
+            st.audio(st.session_state.selected_file_content, format="audio/wav")
+            mime_type = "audio/wav"
+        else:
+            st.text_area("文件内容", st.session_state.selected_file_content, height=400)
+            mime_type = "text/plain"
+        
+        # 添加下载按钮
+        st.download_button(
+            label=f"下载 {st.session_state.selected_file}",
+            data=st.session_state.selected_file_content,
+            file_name=st.session_state.selected_file,
+            mime=mime_type
+        )
     
     # 添加返回按钮
     if st.button("返回主界面"):

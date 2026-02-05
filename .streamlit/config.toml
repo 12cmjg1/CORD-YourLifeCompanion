@@ -4,10 +4,7 @@ sslCertFile = ".streamlit/cert.pem"
 sslKeyFile = ".streamlit/key.pem"
 
 # 允许所有来源访问
-enableCORS = false
-enableXsrfProtection = false
-
-# 绑定到所有网络接口
-headless = true
+enableCORS = true
+port = 8501
 address = "0.0.0.0"
-port = 8505
+enableXsrfProtection = false

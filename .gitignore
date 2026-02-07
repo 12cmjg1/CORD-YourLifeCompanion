@@ -1,0 +1,11 @@
+﻿data/
+.env.dev
+.env.prod
+.env.local
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite
+*.sqlite3

@@ -1,0 +1,30 @@
+﻿services:
+  memory-service:
+    build:
+      context: ./memory_service
+    env_file:
+      - .env.dev
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./data/memory:/data
+    depends_on:
+      - ollama
+
+  chat-service:
+    build:
+      context: ./chat_service
+    env_file:
+      - .env.dev
+    ports:
+      - "8002:8002"
+    depends_on:
+      - memory-service
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./data/ollama:/root/.ollama

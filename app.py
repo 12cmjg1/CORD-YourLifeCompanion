@@ -68,8 +68,6 @@ with st.sidebar:
         
         # 开始录音按钮
         if not st.session_state.recording:
-          
-            
             # 尝试初始化录音组件
             try:
                 audio = audiorecorder("开始录音", "停止录音", pause_prompt="暂停")
@@ -78,9 +76,14 @@ with st.sidebar:
                     # 显示音频播放器
                     st.audio(audio.export().read(), format="audio/wav")
                     
-                    # 添加处理按钮
-                    if st.button("处理录音", type="primary", disabled=st.session_state.processing):
+                    # 添加处理状态标记，防止重复处理
+                    # 生成音频数据的唯一标识，用于检测是否为新录音
+                    audio_id = hash(audio.export().read())
+                    
+                    # 检查是否已经处理过这个音频
+                    if not st.session_state.processing and ('last_audio_id' not in st.session_state or st.session_state.last_audio_id != audio_id):
                         st.session_state.processing = True
+                        st.session_state.last_audio_id = audio_id
                         
                         # 获取音频字节
                         audio_bytes = audio.export().read()
@@ -98,6 +101,8 @@ with st.sidebar:
                                 st.error(f"处理失败: {result.get('error', '未知错误')}")
                         
                         st.session_state.processing = False
+                        # 延迟rerun，确保状态更新完成
+                        time.sleep(0.1)
                         st.rerun()
             except Exception as e:
                 st.warning(f"录音组件初始化失败: {e}")

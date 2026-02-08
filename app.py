@@ -5,9 +5,6 @@
 import streamlit as st
 import os
 import time
-import subprocess
-import threading
-import psutil
 from datetime import datetime
 from audio_processor import AudioProcessor
 
@@ -44,19 +41,6 @@ if 'show_calendar' not in st.session_state:
     st.session_state.show_calendar = False
 if 'viewing_date' not in st.session_state:
     st.session_state.viewing_date = None
-# 添加实时转录相关状态变量
-if 'recording' not in st.session_state:
-    st.session_state.recording = False
-if 'transcription_file' not in st.session_state:
-    st.session_state.transcription_file = None
-if 'realtime_transcription' not in st.session_state:
-    st.session_state.realtime_transcription = ""
-if 'main_pid' not in st.session_state:
-    st.session_state.main_pid = None
-if 'main_output' not in st.session_state:
-    st.session_state.main_output = ""
-if 'main_error' not in st.session_state:
-    st.session_state.main_error = ""
 
 # 侧边栏配置
 with st.sidebar:
@@ -67,152 +51,47 @@ with st.sidebar:
         from audiorecorder import audiorecorder
         
         # 开始录音按钮
-        if not st.session_state.recording:
-            # 尝试初始化录音组件
-            try:
-                audio = audiorecorder("开始录音", "停止录音", pause_prompt="暂停")
+        # 尝试初始化录音组件
+        try:
+            audio = audiorecorder("开始录音", "停止录音", pause_prompt="暂停")
+            
+            if len(audio) > 0:
+                # 显示音频播放器
+                st.audio(audio.export().read(), format="audio/wav")
                 
-                if len(audio) > 0:
-                    # 显示音频播放器
-                    st.audio(audio.export().read(), format="audio/wav")
+                # 添加处理状态标记，防止重复处理
+                # 生成音频数据的唯一标识，用于检测是否为新录音
+                audio_id = hash(audio.export().read())
+                
+                # 检查是否已经处理过这个音频
+                if not st.session_state.processing and ('last_audio_id' not in st.session_state or st.session_state.last_audio_id != audio_id):
+                    st.session_state.processing = True
+                    st.session_state.last_audio_id = audio_id
                     
-                    # 添加处理状态标记，防止重复处理
-                    # 生成音频数据的唯一标识，用于检测是否为新录音
-                    audio_id = hash(audio.export().read())
+                    # 获取音频字节
+                    audio_bytes = audio.export().read()
                     
-                    # 检查是否已经处理过这个音频
-                    if not st.session_state.processing and ('last_audio_id' not in st.session_state or st.session_state.last_audio_id != audio_id):
-                        st.session_state.processing = True
-                        st.session_state.last_audio_id = audio_id
+                    # 显示处理中状态
+                    with st.spinner("正在处理音频..."):
+                        # 处理音频
+                        result = st.session_state.audio_processor.process_audio_file(audio_bytes)
                         
-                        # 获取音频字节
-                        audio_bytes = audio.export().read()
-                        
-                        # 显示处理中状态
-                        with st.spinner("正在处理音频..."):
-                            # 处理音频
-                            result = st.session_state.audio_processor.process_audio_file(audio_bytes)
-                            
-                            if result['success']:
-                                st.session_state.output_content = result['recognition_text']
-                                st.session_state.ai_response = result['ai_response']
-                                st.success("处理完成！")
-                            else:
-                                st.error(f"处理失败: {result.get('error', '未知错误')}")
-                        
-                        st.session_state.processing = False
-                        # 延迟rerun，确保状态更新完成
-                        time.sleep(0.1)
-                        st.rerun()
-            except Exception as e:
-                st.warning(f"录音组件初始化失败: {e}")
-                st.info("请尝试使用文件上传模式")
-        else:
-            # 录音中状态
-            st.info("正在录音中...")
-            if st.button("停止录音", type="primary"):
-                # 使用信号发送停止命令
-                if 'main_pid' in st.session_state and st.session_state.main_pid:
-                    import os
-                    import signal
-                    try:
-                        # 发送SIGINT信号给main.py进程，与Ctrl+C效果相同
-                        os.kill(st.session_state.main_pid, signal.SIGINT)
-                        st.success("已发送停止录音信号，正在处理...")
-                    except Exception as e:
-                        st.error(f"发送停止信号失败: {e}")
-                        # 备用方案：创建停止信号文件
-                        with open('stop_recording.txt', 'w') as f:
-                            f.write('stop')
-                        st.warning("已使用备用方案发送停止信号")
-                else:
-                    # 备用方案：创建停止信号文件
-                    with open('stop_recording.txt', 'w') as f:
-                        f.write('stop')
-                    st.warning("已使用备用方案发送停止信号")
-                
-                # 等待几秒钟让main.py处理停止信号
-                import time
-                # 增加等待时间，确保main.py有足够时间处理停止信号和保存文件
-                time.sleep(3)
-                
-                # 检查main.py进程是否仍在运行
-                if 'main_pid' in st.session_state and st.session_state.main_pid:
-                    import os
-                    import psutil
-                    try:
-                        # 检查进程是否存在
-                        process = psutil.Process(st.session_state.main_pid)
-                        if process.is_running():
-                            # 进程仍在运行，再次发送信号
-                            os.kill(st.session_state.main_pid, signal.SIGINT)
-                            st.warning("进程仍在运行，已再次发送停止信号")
-                            # 再等待一段时间
-                            time.sleep(2)
-                    except:
-                        pass
-                
-                # 更新录音状态
-                st.session_state.recording = False
-                # 强制页面重新渲染，显示录音结束状态
-                st.rerun()
+                        if result['success']:
+                            st.session_state.output_content = result['recognition_text']
+                            st.session_state.ai_response = result['ai_response']
+                            st.success("处理完成！")
+                        else:
+                            st.error(f"处理失败: {result.get('error', '未知错误')}")
+                    
+                    st.session_state.processing = False
+                    # 延迟rerun，确保状态更新完成
+                    time.sleep(0.1)
+                    st.rerun()
+        except Exception as e:
+            st.warning(f"录音组件初始化失败: {e}")
+            st.info("请尝试使用文件上传模式")
     except ImportError:
         st.warning("audiorecorder 未安装，使用文件上传模式")
-    
-    # 添加实时录音按钮（与app.py类似的实现）
-    if not st.session_state.recording:
-        if st.button("实时录音", type="primary"):
-            # 生成时间戳用于文件名
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            # 立即设置转录文件路径
-            st.session_state.transcription_file = f'data/TXT/out_{timestamp}.txt'
-            
-            st.session_state.recording = True
-            st.session_state.output_content = ""
-            st.session_state.ai_response = ""
-            st.session_state.selected_file = None
-            st.session_state.selected_file_content = ""
-            # 添加实时转录结果状态
-            st.session_state.realtime_transcription = ""
-            
-            # 启动录音进程
-            def run_recognition():
-                # 运行main.py并获取进程对象，传递时间戳作为参数
-                # 使用更兼容的方式捕获输出，避免capture_output参数在旧Python版本中不可用的问题
-                process = subprocess.Popen(
-                    ["python", "main.py", timestamp], 
-                    stdout=subprocess.PIPE, 
-                    stderr=subprocess.PIPE, 
-                    text=True
-                )
-                # 保存进程PID到会话状态
-                st.session_state.main_pid = process.pid
-                # 等待进程结束
-                stdout, stderr = process.communicate()
-                # 打印main.py的输出，便于调试
-                print("=" * 80)
-                print("main.py 标准输出:")
-                print(stdout)
-                print("=" * 80)
-                print("main.py 标准错误:")
-                print(stderr)
-                print("=" * 80)
-                # 将输出保存到会话状态，以便在界面上显示
-                st.session_state.main_output = stdout
-                st.session_state.main_error = stderr
-                # 录音结束后更新状态
-                st.session_state.recording = False
-                # 清除PID
-                if 'main_pid' in st.session_state:
-                    del st.session_state.main_pid
-                print("run_recognition 函数执行完成")
-            
-            # 在后台线程中运行
-            thread = threading.Thread(target=run_recognition)
-            thread.daemon = True
-            thread.start()
-            # 强制页面重新渲染，显示录音中状态
-            st.rerun()
     
     # 始终显示文件上传选项作为备用方案
     st.divider()
@@ -275,7 +154,7 @@ with st.sidebar:
         st.session_state.viewing_date = None
         st.rerun()
     
-   
+    
     
     # 添加合并文件部分
     with st.expander("📦记录文件", expanded=True):
@@ -425,28 +304,7 @@ with st.sidebar:
             st.info("暂无合并文件")
 
 # 主界面
-if st.session_state.recording:
-    # 实时转录结果显示
-    st.subheader("📝 实时语音转录")
-    
-    # 读取并显示转录结果
-    if st.session_state.transcription_file and os.path.exists(st.session_state.transcription_file):
-        try:
-            with open(st.session_state.transcription_file, 'r', encoding='utf-8') as f:
-                content = f.read()
-            if content != st.session_state.realtime_transcription:
-                st.session_state.realtime_transcription = content
-                print(f"更新转录结果: {content}")
-        except Exception as e:
-            print(f"读取转录文件时出错: {e}")
-    
-    # 显示转录结果
-    st.text_area("转录结果", value=st.session_state.realtime_transcription, height=300)
-    
-    # 添加自动刷新机制
-    time.sleep(0.5)  # 短暂延迟，避免刷新过快
-    st.rerun()
-elif st.session_state.processing:
+if st.session_state.processing:
     st.info("⏳ 正在处理音频，请稍候...")
 elif st.session_state.show_calendar:
     # 日历界面（复用原有代码）

@@ -1,0 +1,12 @@
+streamlit
+streamlit-audiorecorder
+dashscope
+openai
+psutil
+pydub
+fastapi
+uvicorn
+requests
+chromadb
+pydantic
+python-dotenv

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.pyc
+
+# Environment variables
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Logs
+*.log
+
+# Database files
+data/chroma/
+data/memory.db
+
+# Generated data files
+data/MD/
+data/TXT/
+data/WAV/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Other
+example.py
+*.zip
+*.tar.gz

@@ -6,6 +6,10 @@ import streamlit as st
 import os
 import time
 from datetime import datetime
+from typing import Dict, List, Optional, Union, Any, Tuple
+
+from config import config
+from logger import logger
 from audio_processor import AudioProcessor
 
 # 设置页面配置
@@ -17,7 +21,14 @@ st.set_page_config(
 
 # 创建音频处理器实例
 if 'audio_processor' not in st.session_state:
-    st.session_state.audio_processor = AudioProcessor(api_key='REDACTED_API_KEY')
+    try:
+        # 直接使用配置模块中的API密钥
+        # 不传递api_key参数，让AudioProcessor使用config.DASHSCOPE_API_KEY
+        st.session_state.audio_processor = AudioProcessor()
+        logger.info("音频处理器初始化成功")
+    except Exception as e:
+        logger.error(f"音频处理器初始化失败: {e}")
+        st.error(f"音频处理器初始化失败: {e}")
 
 # 创建状态变量
 if 'processing' not in st.session_state:
@@ -28,11 +39,15 @@ if 'ai_response' not in st.session_state:
     st.session_state.ai_response = ""
 if 'system_prompt' not in st.session_state:
     # 读取system.txt内容
+    system_content = "你是一个智能助手，帮助用户分析和处理输入的文本。"
     if os.path.exists('system.txt'):
-        with open('system.txt', 'r', encoding='utf-8') as f:
-            st.session_state.system_prompt = f.read()
-    else:
-        st.session_state.system_prompt = "你是一个智能助手，帮助用户分析和处理输入的文本。"
+        try:
+            with open('system.txt', 'r', encoding='utf-8') as f:
+                system_content = f.read()
+            logger.info("成功读取system.txt配置")
+        except Exception as e:
+            logger.error(f"读取system.txt失败: {e}")
+    st.session_state.system_prompt = system_content
 if 'selected_file' not in st.session_state:
     st.session_state.selected_file = None
 if 'selected_file_content' not in st.session_state:
@@ -47,6 +62,13 @@ if 'chat_history' not in st.session_state:
     st.session_state.chat_history = []
 if 'chat_input' not in st.session_state:
     st.session_state.chat_input = ""
+if 'last_audio_id' not in st.session_state:
+    st.session_state.last_audio_id = None
+if 'chat_histories' not in st.session_state:
+    st.session_state.chat_histories = []
+
+# 确保必要的目录存在
+config.ensure_directories()
 
 # 侧边栏配置
 with st.sidebar:
@@ -79,25 +101,36 @@ with st.sidebar:
                     
                     # 显示处理中状态
                     with st.spinner("正在处理音频..."):
-                        # 处理音频
-                        result = st.session_state.audio_processor.process_audio_file(audio_bytes)
-                        
-                        if result['success']:
-                            st.session_state.output_content = result['recognition_text']
-                            st.session_state.ai_response = result['ai_response']
-                            st.success("处理完成！")
-                        else:
-                            st.error(f"处理失败: {result.get('error', '未知错误')}")
+                        try:
+                            # 处理音频
+                            result = st.session_state.audio_processor.process_audio_file(audio_bytes)
+                            
+                            if result['success']:
+                                st.session_state.output_content = result['recognition_text']
+                                st.session_state.ai_response = result['ai_response']
+                                st.success("处理完成！")
+                                logger.info("音频处理成功")
+                            else:
+                                error_msg = result.get('error', '未知错误')
+                                st.error(f"处理失败: {error_msg}")
+                                logger.error(f"音频处理失败: {error_msg}")
+                        except Exception as e:
+                            error_msg = f"处理过程中发生错误: {str(e)}"
+                            st.error(error_msg)
+                            logger.error(error_msg)
                     
                     st.session_state.processing = False
                     # 延迟rerun，确保状态更新完成
                     time.sleep(0.1)
                     st.rerun()
         except Exception as e:
-            st.warning(f"录音组件初始化失败: {e}")
+            error_msg = f"录音组件初始化失败: {e}"
+            st.warning(error_msg)
             st.info("请尝试使用文件上传模式")
+            logger.warning(error_msg)
     except ImportError:
         st.warning("audiorecorder 未安装，使用文件上传模式")
+        logger.info("audiorecorder 未安装，使用文件上传模式")
     
     # 始终显示文件上传选项作为备用方案
     st.divider()
@@ -117,37 +150,48 @@ with st.sidebar:
             
             # 显示处理中状态
             with st.spinner("正在处理音频..."):
-                # 如果不是WAV格式，需要转换
-                if not uploaded_file.name.endswith('.wav'):
-                    try:
-                        from pydub import AudioSegment
-                        import io
-                        
-                        # 根据文件格式选择加载方式
-                        file_format = uploaded_file.name.split('.')[-1]
-                        audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format=file_format)
-                        
-                        # 转换为16kHz单声道
-                        audio_segment = audio_segment.set_frame_rate(16000).set_channels(1)
-                        
-                        # 导出为WAV
-                        wav_io = io.BytesIO()
-                        audio_segment.export(wav_io, format='wav')
-                        audio_bytes = wav_io.getvalue()
-                    except Exception as e:
-                        st.error(f"音频转换失败: {e}")
-                        st.session_state.processing = False
-                        st.stop()
-                
-                # 处理音频
-                result = st.session_state.audio_processor.process_audio_file(audio_bytes)
-                
-                if result['success']:
-                    st.session_state.output_content = result['recognition_text']
-                    st.session_state.ai_response = result['ai_response']
-                    st.success("处理完成！")
-                else:
-                    st.error(f"处理失败: {result.get('error', '未知错误')}")
+                try:
+                    # 如果不是WAV格式，需要转换
+                    if not uploaded_file.name.endswith('.wav'):
+                        try:
+                            from pydub import AudioSegment
+                            import io
+                            
+                            # 根据文件格式选择加载方式
+                            file_format = uploaded_file.name.split('.')[-1]
+                            audio_segment = AudioSegment.from_file(io.BytesIO(audio_bytes), format=file_format)
+                            
+                            # 转换为标准格式
+                            audio_segment = audio_segment.set_frame_rate(config.AUDIO_SAMPLE_RATE).set_channels(config.AUDIO_CHANNELS)
+                            
+                            # 导出为WAV
+                            wav_io = io.BytesIO()
+                            audio_segment.export(wav_io, format='wav')
+                            audio_bytes = wav_io.getvalue()
+                            logger.info("音频格式转换成功")
+                        except Exception as e:
+                            error_msg = f"音频转换失败: {e}"
+                            st.error(error_msg)
+                            logger.error(error_msg)
+                            st.session_state.processing = False
+                            st.stop()
+                    
+                    # 处理音频
+                    result = st.session_state.audio_processor.process_audio_file(audio_bytes)
+                    
+                    if result['success']:
+                        st.session_state.output_content = result['recognition_text']
+                        st.session_state.ai_response = result['ai_response']
+                        st.success("处理完成！")
+                        logger.info("音频处理成功")
+                    else:
+                        error_msg = result.get('error', '未知错误')
+                        st.error(f"处理失败: {error_msg}")
+                        logger.error(f"音频处理失败: {error_msg}")
+                except Exception as e:
+                    error_msg = f"处理过程中发生错误: {str(e)}"
+                    st.error(error_msg)
+                    logger.error(error_msg)
             
             st.session_state.processing = False
             st.rerun()
@@ -166,9 +210,6 @@ with st.sidebar:
     # 添加 AI 对话部分
     with st.expander("💬 AI 对话", expanded=False):
         # 显示对话历史记录
-        if 'chat_histories' not in st.session_state:
-            st.session_state.chat_histories = []
-        
         if st.session_state.chat_histories:
             st.subheader("对话记录")
             for i, chat in enumerate(st.session_state.chat_histories):
@@ -187,22 +228,10 @@ with st.sidebar:
     
     # 添加合并文件部分
     with st.expander("📦记录文件", expanded=True):
-        # 确保必要的目录存在
-        base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-        for dir_name in [f'{base_data_dir}/TXT', f'{base_data_dir}/WAV', f'{base_data_dir}/MD']:
-            if not os.path.exists(dir_name):
-                os.makedirs(dir_name, exist_ok=True)
-        
         # 获取所有文件并按时间戳分组
         def get_merged_files():
-            # 获取所有文件
-            base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-            txt_files = [f for f in os.listdir(f'{base_data_dir}/TXT') if f.endswith('.txt')]
-            wav_files = [f for f in os.listdir(f'{base_data_dir}/WAV') if f.endswith('.wav')]
-            md_files = [f for f in os.listdir(f'{base_data_dir}/MD') if f.endswith('.md')]
-            
             # 提取时间戳
-            def extract_timestamp(filename):
+            def extract_timestamp(filename: str) -> Optional[str]:
                 # 从文件名中提取时间戳部分
                 # 假设文件名格式为：out_20250125_110000.txt
                 parts = filename.split('_')
@@ -212,18 +241,17 @@ with st.sidebar:
                 return None
             
             # 读取md文件（AI总结）内容，提取前几个字符作为标题
-            def get_file_title(files):
+            def get_file_title(files: Dict[str, str]) -> str:
                 try:
-                    base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
                     # 优先使用md文件（AI总结）内容
                     if 'md' in files:
                         md_file = files['md']
-                        with open(f'{base_data_dir}/MD/{md_file}', 'r', encoding='utf-8') as f:
+                        with open(f'{config.MD_DIR}/{md_file}', 'r', encoding='utf-8') as f:
                             content = f.read().strip()
                     # 如果没有md文件，使用txt文件内容
                     elif 'txt' in files:
                         txt_file = files['txt']
-                        with open(f'{base_data_dir}/TXT/{txt_file}', 'r', encoding='utf-8') as f:
+                        with open(f'{config.TXT_DIR}/{txt_file}', 'r', encoding='utf-8') as f:
                             content = f.read().strip()
                     else:
                         return "无标题"
@@ -239,11 +267,21 @@ with st.sidebar:
                             title = "无标题"
                         return title
                     return "无标题"
-                except:
+                except Exception as e:
+                    logger.error(f"获取文件标题失败: {e}")
                     return "无标题"
             
+            # 获取所有文件
+            try:
+                txt_files = [f for f in os.listdir(config.TXT_DIR) if f.endswith('.txt')]
+                wav_files = [f for f in os.listdir(config.WAV_DIR) if f.endswith('.wav')]
+                md_files = [f for f in os.listdir(config.MD_DIR) if f.endswith('.md')]
+            except Exception as e:
+                logger.error(f"获取文件列表失败: {e}")
+                return []
+            
             # 按时间戳分组
-            timestamp_groups = {}
+            timestamp_groups: Dict[str, Dict[str, str]] = {}
             
             # 处理txt文件
             for txt_file in txt_files:
@@ -364,6 +402,7 @@ elif st.session_state.active_tab == "chat":
                     "messages": st.session_state.chat_history.copy(),
                     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 })
+                logger.info(f"对话已保存: {chat_name}")
             
             st.session_state.active_tab = "main"
             st.rerun()
@@ -387,6 +426,7 @@ elif st.session_state.active_tab == "chat":
                     "messages": st.session_state.chat_history.copy(),
                     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 })
+                logger.info(f"对话已保存: {chat_name}")
             
             # 清空当前对话历史
             st.session_state.chat_history = []
@@ -415,7 +455,7 @@ elif st.session_state.active_tab == "chat":
                     import requests
                     
                     chat_service_url = os.getenv("CHAT_SERVICE_URL", "http://localhost:8004")
-                    user_id = "default_user"
+                    user_id = config.DEFAULT_USER_ID
                     
                     # 构建请求数据
                     chat_data = {
@@ -433,11 +473,15 @@ elif st.session_state.active_tab == "chat":
                     
                     if response.status_code == 200:
                         ai_response = response.json().get("answer", "")
+                        logger.info("聊天服务请求成功")
                     else:
                         ai_response = f"抱歉，对话服务暂时不可用: {response.status_code}"
+                        logger.error(f"聊天服务请求失败: {response.status_code}")
                         
                 except Exception as e:
-                    ai_response = f"抱歉，发生错误: {str(e)}"
+                    error_msg = f"抱歉，发生错误: {str(e)}"
+                    ai_response = error_msg
+                    logger.error(error_msg)
                 
                 # 显示 AI 回复
                 st.markdown(ai_response)
@@ -445,28 +489,30 @@ elif st.session_state.active_tab == "chat":
                 # 添加 AI 回复到历史
                 st.session_state.chat_history.append({"role": "assistant", "content": ai_response})
 elif st.session_state.show_calendar:
-    # 日历界面（复用原有代码）
+    # 日历界面
     st.header("📅 日历")
     
     # 获取所有文件的日期和数量
-    def get_file_stats():
-        date_stats = {}
-        base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
+    def get_file_stats() -> Dict[str, int]:
+        date_stats: Dict[str, int] = {}
         # 检查TXT文件
-        if os.path.exists(f'{base_data_dir}/TXT'):
-            for file in os.listdir(f'{base_data_dir}/TXT'):
-                if file.endswith('.txt'):
-                    try:
-                        parts = file.split('_')
-                        for part in parts:
-                            if len(part) == 8 and part.isdigit():
-                                date_str = part
-                                if date_str not in date_stats:
-                                    date_stats[date_str] = 0
-                                date_stats[date_str] += 1
-                                break
-                    except:
-                        pass
+        try:
+            if os.path.exists(config.TXT_DIR):
+                for file in os.listdir(config.TXT_DIR):
+                    if file.endswith('.txt'):
+                        try:
+                            parts = file.split('_')
+                            for part in parts:
+                                if len(part) == 8 and part.isdigit():
+                                    date_str = part
+                                    if date_str not in date_stats:
+                                        date_stats[date_str] = 0
+                                    date_stats[date_str] += 1
+                                    break
+                        except Exception as e:
+                            logger.error(f"解析文件名失败: {e}")
+        except Exception as e:
+            logger.error(f"获取文件统计失败: {e}")
         return date_stats
     
     file_stats = get_file_stats()
@@ -577,26 +623,28 @@ elif st.session_state.viewing_date:
         st.rerun()
     
     # 获取选中日期的文件
-    def get_files_by_date(date_str):
-        txt_files = []
-        wav_files = []
-        md_files = []
-        base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
+    def get_files_by_date(date_str: str) -> Tuple[List[str], List[str], List[str]]:
+        txt_files: List[str] = []
+        wav_files: List[str] = []
+        md_files: List[str] = []
         
-        if os.path.exists(f'{base_data_dir}/TXT'):
-            for file in os.listdir(f'{base_data_dir}/TXT'):
-                if file.endswith('.txt') and date_str in file:
-                    txt_files.append(file)
-        
-        if os.path.exists(f'{base_data_dir}/WAV'):
-            for file in os.listdir(f'{base_data_dir}/WAV'):
-                if file.endswith('.wav') and date_str in file:
-                    wav_files.append(file)
-        
-        if os.path.exists(f'{base_data_dir}/MD'):
-            for file in os.listdir(f'{base_data_dir}/MD'):
-                if file.endswith('.md') and date_str in file:
-                    md_files.append(file)
+        try:
+            if os.path.exists(config.TXT_DIR):
+                for file in os.listdir(config.TXT_DIR):
+                    if file.endswith('.txt') and date_str in file:
+                        txt_files.append(file)
+            
+            if os.path.exists(config.WAV_DIR):
+                for file in os.listdir(config.WAV_DIR):
+                    if file.endswith('.wav') and date_str in file:
+                        wav_files.append(file)
+            
+            if os.path.exists(config.MD_DIR):
+                for file in os.listdir(config.MD_DIR):
+                    if file.endswith('.md') and date_str in file:
+                        md_files.append(file)
+        except Exception as e:
+            logger.error(f"获取文件列表失败: {e}")
         
         return txt_files, wav_files, md_files
     
@@ -612,13 +660,17 @@ elif st.session_state.viewing_date:
                     st.markdown(f"**{file}**")
                 with col2:
                     if st.button("查看", key=f"view_txt_{file}", type="primary", use_container_width=True):
-                        base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-                        with open(f'{base_data_dir}/TXT/{file}', 'r', encoding='utf-8') as f:
-                            content = f.read()
-                        st.session_state.selected_file = file
-                        st.session_state.selected_file_content = content
-                        st.session_state.viewing_date = None
-                        st.rerun()
+                        try:
+                            with open(f'{config.TXT_DIR}/{file}', 'r', encoding='utf-8') as f:
+                                content = f.read()
+                            st.session_state.selected_file = file
+                            st.session_state.selected_file_content = content
+                            st.session_state.viewing_date = None
+                            st.rerun()
+                        except Exception as e:
+                            error_msg = f"读取文件失败: {str(e)}"
+                            st.error(error_msg)
+                            logger.error(error_msg)
         
         if wav_files:
             st.subheader("🎵 音频文件")
@@ -628,13 +680,17 @@ elif st.session_state.viewing_date:
                     st.markdown(f"**{file}**")
                 with col2:
                     if st.button("查看", key=f"view_wav_{file}", type="primary", use_container_width=True):
-                        base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-                        with open(f'{base_data_dir}/WAV/{file}', 'rb') as f:
-                            audio_content = f.read()
-                        st.session_state.selected_file = file
-                        st.session_state.selected_file_content = audio_content
-                        st.session_state.viewing_date = None
-                        st.rerun()
+                        try:
+                            with open(f'{config.WAV_DIR}/{file}', 'rb') as f:
+                                audio_content = f.read()
+                            st.session_state.selected_file = file
+                            st.session_state.selected_file_content = audio_content
+                            st.session_state.viewing_date = None
+                            st.rerun()
+                        except Exception as e:
+                            error_msg = f"读取文件失败: {str(e)}"
+                            st.error(error_msg)
+                            logger.error(error_msg)
         
         if md_files:
             st.subheader("🤖 AI总结文件")
@@ -644,13 +700,17 @@ elif st.session_state.viewing_date:
                     st.markdown(f"**{file}**")
                 with col2:
                     if st.button("查看", key=f"view_md_{file}", type="primary", use_container_width=True):
-                        base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-                        with open(f'{base_data_dir}/MD/{file}', 'r', encoding='utf-8') as f:
-                            content = f.read()
-                        st.session_state.selected_file = file
-                        st.session_state.selected_file_content = content
-                        st.session_state.viewing_date = None
-                        st.rerun()
+                        try:
+                            with open(f'{config.MD_DIR}/{file}', 'r', encoding='utf-8') as f:
+                                content = f.read()
+                            st.session_state.selected_file = file
+                            st.session_state.selected_file_content = content
+                            st.session_state.viewing_date = None
+                            st.rerun()
+                        except Exception as e:
+                            error_msg = f"读取文件失败: {str(e)}"
+                            st.error(error_msg)
+                            logger.error(error_msg)
     else:
         st.info("该日期暂无文件")
 
@@ -663,16 +723,13 @@ elif st.session_state.selected_file:
         title = merged_files.get('title', st.session_state.selected_file)
         st.header(f"📦 {title}")
         
-        # 获取合并的文件信息
-        
         # 依次显示音频文件、txt文件、md文件
         # 1. 显示音频文件
         if 'wav' in merged_files:
             st.subheader("🎵 音频文件")
             wav_file = merged_files['wav']
             try:
-                base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-                with open(f'{base_data_dir}/WAV/{wav_file}', 'rb') as f:
+                with open(f'{config.WAV_DIR}/{wav_file}', 'rb') as f:
                     audio_content = f.read()
                 st.audio(audio_content, format="audio/wav")
                 
@@ -684,15 +741,16 @@ elif st.session_state.selected_file:
                     mime="audio/wav"
                 )
             except Exception as e:
-                st.error(f"无法加载音频文件: {e}")
+                error_msg = f"无法加载音频文件: {str(e)}"
+                st.error(error_msg)
+                logger.error(error_msg)
         
         # 2. 显示txt文件
         if 'txt' in merged_files:
             st.subheader("📝 文本文件")
             txt_file = merged_files['txt']
             try:
-                base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-                with open(f'{base_data_dir}/TXT/{txt_file}', 'r', encoding='utf-8') as f:
+                with open(f'{config.TXT_DIR}/{txt_file}', 'r', encoding='utf-8') as f:
                     txt_content = f.read()
                 st.text_area("文件内容", txt_content, height=300)
                 
@@ -704,15 +762,16 @@ elif st.session_state.selected_file:
                     mime="text/plain"
                 )
             except Exception as e:
-                st.error(f"无法加载文本文件: {e}")
+                error_msg = f"无法加载文本文件: {str(e)}"
+                st.error(error_msg)
+                logger.error(error_msg)
         
         # 3. 显示md文件
         if 'md' in merged_files:
             st.subheader("🤖 AI分析文件")
             md_file = merged_files['md']
             try:
-                base_data_dir = 'c:\\LW\\code\\creator\\yuanchengtest\\data'
-                with open(f'{base_data_dir}/MD/{md_file}', 'r', encoding='utf-8') as f:
+                with open(f'{config.MD_DIR}/{md_file}', 'r', encoding='utf-8') as f:
                     md_content = f.read()
                 st.markdown(md_content)
                 
@@ -724,7 +783,9 @@ elif st.session_state.selected_file:
                     mime="text/markdown"
                 )
             except Exception as e:
-                st.error(f"无法加载AI分析文件: {e}")
+                error_msg = f"无法加载AI分析文件: {str(e)}"
+                st.error(error_msg)
+                logger.error(error_msg)
     else:
         # 处理单个文件
         st.header(f"📝 {st.session_state.selected_file}")
@@ -789,7 +850,7 @@ else:
 
     ### 📋 使用流程
     1. 在侧边栏选择录音或上传音频文件
-    2. 对于录音：点击"开始录音"→说话→点击"停止录音"→点击"处理录音"
+    2. 对于录音：点击"开始录音"→说话→点击"停止录音"→系统自动处理
     3. 对于上传：选择音频文件→点击"处理音频"
     4. 系统自动进行语音识别和AI分析
     5. 查看处理结果

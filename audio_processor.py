@@ -3,6 +3,7 @@
 不依赖PyAudio，适用于云服务器环境
 """
 import os
+import re
 import time
 from datetime import datetime
 import dashscope
@@ -333,6 +334,14 @@ class AudioProcessor:
         try:
             from openai import OpenAI
             
+            def _sanitize_filename(name):
+                name = name.strip()
+                name = ''.join(c for c in name if c.isalnum() or c in ('_', '-', ' '))
+                name = re.sub(r'\s+', '_', name)
+                name = re.sub(r'_+', '_', name)
+                name = name.strip('_-')
+                return name[:50]
+
             # 构建文件名生成提示
             filename_prompt = f"请分析以下文本内容，提取最能概括内容的简短关键词（1-3个词），用于作为文件名。\n\n文本内容：{text}\n\n要求：\n1. 关键词必须简洁明了\n2. 不要包含特殊字符\n3. 用中文回答\n4. 直接返回关键词，不要有其他说明"
             
@@ -358,10 +367,14 @@ class AudioProcessor:
             
             # 提取文件名关键词
             filename_keyword = response.choices[0].message.content.strip()
-            # 清理文件名
-            filename_keyword = ''.join(c for c in filename_keyword if c.isalnum() or c == '_' or c == '-' or c == ' ')
-            filename_keyword = filename_keyword.replace(' ', '_')
-            filename_keyword = filename_keyword[:50]
+            filename_keyword = filename_keyword.splitlines()[0].strip()
+            filename_keyword = _sanitize_filename(filename_keyword)
+
+            generic = {"记录", "录音", "音频", "总结", "内容", "语音", "笔记", "note", "recording", "audio"}
+            if (not filename_keyword) or (filename_keyword.lower() in generic) or (filename_keyword in generic):
+                fallback_src = (text.strip().splitlines()[0] if text else "")[:20]
+                fallback = _sanitize_filename(fallback_src)
+                filename_keyword = fallback if fallback and fallback not in generic else "recording"
             
             print(f'生成的文件名关键词: {filename_keyword}')
             

@@ -153,36 +153,8 @@ if 'chat_histories' not in st.session_state:
 # 确保必要的目录存在
 config.ensure_directories()
 
-# 侧边栏配置
-with st.sidebar:
-    st.markdown(
-        """
-        <div class="brand-title">CORD 语音记忆助手</div>
-        <div class="brand-sub">把语音变成可检索的长期记忆</div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    nav_items = ["主界面", "录音界面", "对话界面"]
-    nav_map = {"main": 0, "record": 1, "chat": 2}
-    current_nav = nav_map.get(st.session_state.active_tab, 0)
-    nav_choice = st.radio("界面导航", nav_items, index=current_nav, key="nav_choice")
-
-    if nav_choice == "录音界面" and st.session_state.active_tab != "record":
-        st.session_state.active_tab = "record"
-        st.session_state.show_calendar = False
-        st.session_state.viewing_date = None
-    elif nav_choice == "对话界面" and st.session_state.active_tab != "chat":
-        st.session_state.active_tab = "chat"
-        st.session_state.show_calendar = False
-        st.session_state.viewing_date = None
-    elif nav_choice == "主界面" and st.session_state.active_tab != "main":
-        st.session_state.active_tab = "main"
-
-    st.divider()
-
-    st.title("🎤 录音控制")
-    
+def render_record_controls():
+    st.subheader("🎤 录音控制")
     # 使用audio_recorder组件
     try:
         from audiorecorder import audiorecorder
@@ -243,7 +215,7 @@ with st.sidebar:
     
     # 始终显示文件上传选项作为备用方案
     st.divider()
-
+    st.subheader("⬆️ 上传音频文件")
     uploaded_file = st.file_uploader("选择音频文件", type=['wav', 'mp3', 'm4a'], key="audio_upload")
     
     if uploaded_file is not None:
@@ -304,9 +276,35 @@ with st.sidebar:
             
             st.session_state.processing = False
             st.rerun()
-    
+
+# 侧边栏配置
+with st.sidebar:
+    st.markdown(
+        """
+        <div class="brand-title">CORD 语音记忆助手</div>
+        <div class="brand-sub">把语音变成可检索的长期记忆</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    nav_items = ["主界面", "录音界面", "对话界面"]
+    nav_map = {"main": 0, "record": 1, "chat": 2}
+    current_nav = nav_map.get(st.session_state.active_tab, 0)
+    nav_choice = st.radio("界面导航", nav_items, index=current_nav, key="nav_choice")
+
+    if nav_choice == "录音界面" and st.session_state.active_tab != "record":
+        st.session_state.active_tab = "record"
+        st.session_state.show_calendar = False
+        st.session_state.viewing_date = None
+    elif nav_choice == "对话界面" and st.session_state.active_tab != "chat":
+        st.session_state.active_tab = "chat"
+        st.session_state.show_calendar = False
+        st.session_state.viewing_date = None
+    elif nav_choice == "主界面" and st.session_state.active_tab != "main":
+        st.session_state.active_tab = "main"
+
     st.divider()
-    
+
     # 添加日历按钮
     if st.button("📅 日历", key="calendar_button"):
         st.session_state.show_calendar = True
@@ -945,22 +943,86 @@ elif st.session_state.output_content or st.session_state.ai_response:
 else:
     if st.session_state.active_tab == "record":
         st.header("🎙️ 录音界面")
-        st.info("请在侧边栏开始录音或上传音频文件")
+        st.info("请在下方选择直接录音、上传音频文件或输入文本")
         st.markdown(
             """
             <div class="warm-grid">
               <div class="warm-card">
                 <h4>直接录音</h4>
-                <p>使用侧边栏录音控件，点击“开始录音”即可采集语音。</p>
+                <p>使用下方录音控件，点击“开始录音”即可采集语音。</p>
               </div>
               <div class="warm-card">
-                <h4>提交文字版本</h4>
-                <p>使用侧边栏“选择音频文件”上传录音文件进行识别。</p>
+                <h4>上传音频文件</h4>
+                <p>使用下方“选择音频文件”上传录音文件进行识别。</p>
+              </div>
+              <div class="warm-card">
+                <h4>直接输入文本</h4>
+                <p>直接输入文本，点击“处理文本”即可生成分析。</p>
               </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
+        render_record_controls()
+
+        st.subheader("✍️ 提交文字版本")
+        manual_text = st.text_area("直接输入文本", key="manual_text_input")
+        if st.button("处理文本", type="primary", disabled=st.session_state.processing, key="process_text_btn"):
+            if not manual_text.strip():
+                st.warning("请输入文本后再提交")
+            else:
+                st.session_state.processing = True
+                with st.spinner("正在处理文本..."):
+                    try:
+                        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+                        temp_output_file_path = f'{config.TXT_DIR}/out_{timestamp}.txt'
+                        temp_cord_file_path = f'{config.MD_DIR}/cord_{timestamp}.md'
+                        temp_audio_file_path = f'{config.WAV_DIR}/audio_{timestamp}.wav'
+                        
+                        with open(temp_output_file_path, 'w', encoding='utf-8') as f:
+                            f.write(manual_text)
+                        
+                        # 写入记忆服务
+                        try:
+                            import requests
+                            ingest_data = {
+                                "user_id": config.DEFAULT_USER_ID,
+                                "text": manual_text,
+                                "source": "audio_recognition",
+                                "timestamp": timestamp
+                            }
+                            response = requests.post(
+                                f"{config.MEMORY_SERVICE_URL}/memory/ingest",
+                                json=ingest_data,
+                                timeout=30
+                            )
+                            if response.status_code == 200:
+                                logger.info("转录文本已成功写入记忆服务")
+                            else:
+                                logger.error(f"写入记忆服务失败: {response.status_code} - {response.text}")
+                        except Exception as e:
+                            logger.error(f"调用记忆服务时出错: {e}")
+                        
+                        ai_response = st.session_state.audio_processor._generate_ai_response(
+                            manual_text, temp_cord_file_path
+                        )
+                        st.session_state.audio_processor._rename_files_with_ai(
+                            manual_text,
+                            timestamp,
+                            temp_output_file_path,
+                            temp_cord_file_path,
+                            temp_audio_file_path
+                        )
+                        
+                        st.session_state.output_content = manual_text
+                        st.session_state.ai_response = ai_response
+                        st.success("处理完成！")
+                    except Exception as e:
+                        error_msg = f"处理过程中发生错误: {str(e)}"
+                        st.error(error_msg)
+                        logger.error(error_msg)
+                st.session_state.processing = False
+                st.rerun()
     else:
         # 主界面
         st.header("🎤 语音识别与AI交互系统")

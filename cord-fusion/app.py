@@ -19,6 +19,89 @@ st.set_page_config(
     layout="wide"
 )
 
+# 页面样式（暖色调）
+st.markdown(
+    """
+    <style>
+    :root {
+      --warm-bg-1: #fff2e4;
+      --warm-bg-2: #f9dcc5;
+      --warm-bg-3: #f7b787;
+      --warm-ink: #3b241e;
+      --warm-muted: #7a5648;
+      --warm-accent: #ef7f36;
+      --warm-accent-2: #c45621;
+      --warm-card: rgba(255, 255, 255, 0.86);
+      --warm-border: rgba(59, 36, 30, 0.12);
+      --warm-shadow: 0 18px 40px rgba(115, 61, 30, 0.22);
+    }
+
+    .stApp {
+      background:
+        radial-gradient(800px 600px at 10% 0%, rgba(239, 127, 54, 0.28), transparent 60%),
+        radial-gradient(700px 500px at 90% 20%, rgba(196, 86, 33, 0.25), transparent 55%),
+        linear-gradient(140deg, var(--warm-bg-1), var(--warm-bg-2));
+      color: var(--warm-ink);
+    }
+
+    [data-testid="stSidebar"] {
+      background: rgba(255, 255, 255, 0.65);
+      border-right: 1px solid var(--warm-border);
+      backdrop-filter: blur(10px);
+    }
+
+    .warm-card {
+      background: var(--warm-card);
+      border: 1px solid var(--warm-border);
+      border-radius: 18px;
+      padding: 18px 18px;
+      box-shadow: var(--warm-shadow);
+    }
+
+    .warm-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+    }
+
+    .brand-title {
+      font-size: 20px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--warm-ink);
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--warm-muted);
+      line-height: 1.5;
+    }
+
+    .stButton > button {
+      border-radius: 14px;
+      border: none;
+      background: linear-gradient(130deg, var(--warm-accent), var(--warm-accent-2));
+      color: #fff;
+      font-weight: 600;
+      box-shadow: 0 12px 24px rgba(239, 127, 54, 0.3);
+    }
+
+    .stButton > button[kind="secondary"] {
+      background: linear-gradient(130deg, #f4b27a, #d96a2c);
+      color: #3b241e;
+    }
+
+    .stTextInput > div > div > input,
+    .stTextArea textarea {
+      border-radius: 12px;
+      border: 1px solid rgba(59, 36, 30, 0.2);
+      background: rgba(255, 255, 255, 0.9);
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 # 创建音频处理器实例
 if 'audio_processor' not in st.session_state:
     try:
@@ -72,6 +155,32 @@ config.ensure_directories()
 
 # 侧边栏配置
 with st.sidebar:
+    st.markdown(
+        """
+        <div class="brand-title">CORD 语音记忆助手</div>
+        <div class="brand-sub">把语音变成可检索的长期记忆</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    nav_items = ["主界面", "录音界面", "对话界面"]
+    nav_map = {"main": 0, "record": 1, "chat": 2}
+    current_nav = nav_map.get(st.session_state.active_tab, 0)
+    nav_choice = st.radio("界面导航", nav_items, index=current_nav, key="nav_choice")
+
+    if nav_choice == "录音界面" and st.session_state.active_tab != "record":
+        st.session_state.active_tab = "record"
+        st.session_state.show_calendar = False
+        st.session_state.viewing_date = None
+    elif nav_choice == "对话界面" and st.session_state.active_tab != "chat":
+        st.session_state.active_tab = "chat"
+        st.session_state.show_calendar = False
+        st.session_state.viewing_date = None
+    elif nav_choice == "主界面" and st.session_state.active_tab != "main":
+        st.session_state.active_tab = "main"
+
+    st.divider()
+
     st.title("🎤 录音控制")
     
     # 使用audio_recorder组件
@@ -834,31 +943,50 @@ elif st.session_state.output_content or st.session_state.ai_response:
         st.rerun()
 
 else:
-    # 主界面
-    st.header("🎤 语音识别与AI交互系统")
-    st.info("请在侧边栏开始录音或上传音频文件")
-    
-    # 显示系统功能介绍
-    st.markdown("""
-    ### 🌟 系统功能
-    - **浏览器录音**：直接在浏览器中录音，无需服务器音频设备
-    - **文件上传**：支持上传 WAV、MP3、M4A 等格式的音频文件
-    - **语音识别**：将音频转换为文本
-    - **AI 分析**：对识别的文本进行智能分析
-    - **文件管理**：保存和管理所有录音和分析结果
-    - **历史记录**：通过日历查看历史文件
+    if st.session_state.active_tab == "record":
+        st.header("🎙️ 录音界面")
+        st.info("请在侧边栏开始录音或上传音频文件")
+        st.markdown(
+            """
+            <div class="warm-grid">
+              <div class="warm-card">
+                <h4>直接录音</h4>
+                <p>使用侧边栏录音控件，点击“开始录音”即可采集语音。</p>
+              </div>
+              <div class="warm-card">
+                <h4>提交文字版本</h4>
+                <p>使用侧边栏“选择音频文件”上传录音文件进行识别。</p>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        # 主界面
+        st.header("🎤 语音识别与AI交互系统")
+        st.info("请在侧边栏开始录音或上传音频文件")
+        
+        # 显示系统功能介绍
+        st.markdown("""
+        ### 🌟 系统功能
+        - **浏览器录音**：直接在浏览器中录音，无需服务器音频设备
+        - **文件上传**：支持上传 WAV、MP3、M4A 等格式的音频文件
+        - **语音识别**：将音频转换为文本
+        - **AI 分析**：对识别的文本进行智能分析
+        - **文件管理**：保存和管理所有录音和分析结果
+        - **历史记录**：通过日历查看历史文件
 
-    ### 📋 使用流程
-    1. 在侧边栏选择录音或上传音频文件
-    2. 对于录音：点击"开始录音"→说话→点击"停止录音"→系统自动处理
-    3. 对于上传：选择音频文件→点击"处理音频"
-    4. 系统自动进行语音识别和AI分析
-    5. 查看处理结果
-    6. 在侧边栏管理和查看历史文件
-    
-    ### ☁️ 云服务器优化
-    - ✅ 不依赖服务器音频设备（无需麦克风）
-    - ✅ 所有音频在浏览器端捕获
-    - ✅ 支持多种音频格式
-    - ✅ 适用于各种云部署环境
-    """)
+        ### 📋 使用流程
+        1. 在侧边栏选择录音或上传音频文件
+        2. 对于录音：点击"开始录音"→说话→点击"停止录音"→系统自动处理
+        3. 对于上传：选择音频文件→点击"处理音频"
+        4. 系统自动进行语音识别和AI分析
+        5. 查看处理结果
+        6. 在侧边栏管理和查看历史文件
+        
+        ### ☁️ 云服务器优化
+        - ✅ 不依赖服务器音频设备（无需麦克风）
+        - ✅ 所有音频在浏览器端捕获
+        - ✅ 支持多种音频格式
+        - ✅ 适用于各种云部署环境
+        """)

@@ -554,10 +554,10 @@ with st.sidebar:
 
     nav_items = [
         ("主界面", "main"),
-        ("录音界面", "record"),
-        ("聊天界面", "chat"),
-        ("日历界面", "calendar"),
-        ("记录文件界面", "records"),
+        ("录音", "record"),
+        ("聊天", "chat"),
+        ("日历", "calendar"),
+        ("记录文件", "records"),
     ]
 
     for label, tab_key in nav_items:

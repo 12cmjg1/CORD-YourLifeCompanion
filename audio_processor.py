@@ -171,6 +171,7 @@ class AudioProcessor:
                 def __init__(self, output_path):
                     self.output_path = output_path
                     self.output_file = None
+                    self.last_sentence = ""
                 
                 def on_open(self):
                     print('识别连接已打开')
@@ -204,11 +205,13 @@ class AudioProcessor:
                         if 'text' in sentence:
                             text = sentence['text']
                             print(f'识别结果: {text}')
-                            # 无论是否是句子结束，都写入文件
-                            if self.output_file:
-                                self.output_file.write(text)
-                                self.output_file.flush()  # 立即刷新缓冲区，确保数据写入文件
-                                print(f'已保存文本到文件: {text}')
+                            # 只在句子结束时写入，避免重复片段
+                            if RecognitionResult.is_sentence_end(sentence):
+                                if self.output_file and text and text != self.last_sentence:
+                                    self.output_file.write(text + "\n")
+                                    self.output_file.flush()  # 立即刷新缓冲区，确保数据写入文件
+                                    self.last_sentence = text
+                                    print(f'已保存文本到文件: {text}')
                         else:
                             print('句子中没有text字段')
                     else:

@@ -1,0 +1,8 @@
+[server]
+# 启用 HTTPS
+
+# 允许所有来源访问
+enableCORS = true
+port = 7860
+address = "0.0.0.0"
+enableXsrfProtection = false

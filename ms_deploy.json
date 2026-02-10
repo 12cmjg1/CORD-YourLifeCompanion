@@ -1,0 +1,45 @@
+{
+  "name": "cord_modelscope",
+  "display_name": "结绳记事",
+  "description": "",
+  "type": "web",
+  "platform": "streamlit",
+  "port": 7860,
+  "command": "streamlit run app.py --server.address 0.0.0.0 --server.port 7860",
+  "requirements": [
+    "streamlit",
+    "streamlit-audiorecorder",
+    "dashscope",
+    "openai",
+    "psutil",
+    "pydub",
+    "requests",
+    "fastapi",
+    "uvicorn",
+    "chromadb",
+    "pydantic",
+    "python-dotenv"
+  ],
+  "environment": {
+    "PYTHONUNBUFFERED": "1"
+  },
+  "resources": {
+    "cpu": 2,
+    "memory": 16384
+  },
+  "image": "ubuntu22.04-py311-torch2.3.1-modelscope1.3.10",
+  "license": "Apache License 2.0",
+  "visibility": "public",
+  "volumes": [
+    {
+      "name": "data",
+      "path": "./data",
+      "mount_path": "/app/data"
+    }
+  ],
+  "health_check": {
+    "path": "/",
+    "timeout": 30,
+    "interval": 5
+  }
+}

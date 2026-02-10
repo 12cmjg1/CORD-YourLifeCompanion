@@ -21,5 +21,5 @@ license: Apache License 2.0
 ---
 #### Clone with HTTP
 ```bash
- git clone https://www.modelscope.cn/studios/fendan0761/CORD_YourLifeCompanion.git
+ git clone https://www.modelscope.cn/studios/hongyuan123/cord_liuwei.git
 ```

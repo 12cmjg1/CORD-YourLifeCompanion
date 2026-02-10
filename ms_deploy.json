@@ -5,7 +5,7 @@
   "type": "web",
   "platform": "streamlit",
   "port": 7860,
-  "command": "bash -lc \"uvicorn main:app --app-dir cord-fusion/memory_service/app --host 0.0.0.0 --port 8001 & uvicorn main:app --app-dir cord-fusion/chat_service/app --host 0.0.0.0 --port 8004 & streamlit run cord-fusion/app.py --server.address 0.0.0.0 --server.port 7860\"",
+  "command": "bash -lc \"uvicorn memory_service.app.main:app --app-dir cord-fusion --host 0.0.0.0 --port 8001 & uvicorn chat_service.app.main:app --app-dir cord-fusion --host 0.0.0.0 --port 8004 & streamlit run cord-fusion/app.py --server.address 0.0.0.0 --server.port 7860\"",
   "requirements": [
     "streamlit",
     "streamlit-audiorecorder",

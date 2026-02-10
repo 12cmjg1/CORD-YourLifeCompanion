@@ -217,7 +217,8 @@ class AudioProcessor:
                 def __init__(self, output_path: str):
                     self.output_path = output_path
                     self.output_file = None
-                    self.final_text = ""  # 存储最终的识别结果
+                    self.final_texts = []  # 存储完整句子序列
+                    self.last_sentence = ""
                 
                 def on_open(self):
                     logger.info('识别连接已打开')
@@ -231,11 +232,12 @@ class AudioProcessor:
                 def on_close(self):
                     logger.info('识别连接已关闭')
                     # 将最终的识别结果写入文件
-                    if self.output_file and self.final_text:
+                    final_text = "".join(self.final_texts).strip()
+                    if self.output_file and final_text:
                         try:
-                            self.output_file.write(self.final_text)
+                            self.output_file.write(final_text)
                             self.output_file.flush()  # 立即刷新缓冲区，确保数据写入文件
-                            logger.info(f'已保存最终识别结果到文件: {self.final_text[:100]}...')
+                            logger.info(f'已保存最终识别结果到文件: {final_text[:100]}...')
                         except Exception as e:
                             logger.error(f"写入识别结果失败: {e}")
                     # 关闭输出文件
@@ -268,9 +270,12 @@ class AudioProcessor:
                         if 'text' in sentence:
                             text = sentence['text']
                             logger.info(f'识别结果: {text}')
-                            # 更新最终的识别结果，只保存最后识别的句子
-                            self.final_text = text
-                            logger.debug(f'已更新最终识别结果')
+                            # 仅在句子结束时追加，避免中间片段重复
+                            if RecognitionResult.is_sentence_end(sentence):
+                                if text and text != self.last_sentence:
+                                    self.final_texts.append(text)
+                                    self.last_sentence = text
+                                    logger.debug('已追加最终识别结果')
                         else:
                             logger.warning('句子中没有text字段')
                     else:

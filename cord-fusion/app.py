@@ -152,6 +152,10 @@ if 'chat_histories' not in st.session_state:
     st.session_state.chat_histories = []
 if 'pending_record_delete' not in st.session_state:
     st.session_state.pending_record_delete = None
+if 'current_chat_archive' not in st.session_state:
+    st.session_state.current_chat_archive = None
+if 'pending_chat_delete' not in st.session_state:
+    st.session_state.pending_chat_delete = None
 
 # 确保必要的目录存在
 config.ensure_directories()
@@ -165,25 +169,40 @@ def get_chat_archive_name(messages: List[Dict[str, Any]]) -> str:
         chat_name = "对话"
     return chat_name
 
-def save_chat_archive(messages: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def save_chat_archive(messages: List[Dict[str, Any]], file_name: Optional[str]) -> Optional[str]:
     if not messages:
         return None
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    now = datetime.now()
+    updated_at = now.strftime("%Y-%m-%d %H:%M:%S")
+    created_at = updated_at
+    file_path = None
+    if file_name:
+        file_path = os.path.join(config.CHAT_DIR, file_name)
+        if os.path.exists(file_path):
+            try:
+                with open(file_path, "r", encoding="utf-8") as f:
+                    existing = json.load(f)
+                created_at = existing.get("created_at") or existing.get("timestamp") or created_at
+            except Exception as e:
+                logger.error(f"读取已有对话文件失败: {e}")
+    if not file_name:
+        file_name = f"chat_{now.strftime('%Y%m%d_%H%M%S')}.json"
+        file_path = os.path.join(config.CHAT_DIR, file_name)
     archive = {
         "name": get_chat_archive_name(messages),
-        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "timestamp": created_at,
         "messages": messages
     }
-    filename = f"chat_{timestamp}.json"
-    file_path = os.path.join(config.CHAT_DIR, filename)
     try:
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(archive, f, ensure_ascii=False, indent=2)
-        logger.info(f"对话已保存到文件: {filename}")
+        logger.info(f"对话已保存到文件: {file_name}")
     except Exception as e:
         logger.error(f"保存对话文件失败: {e}")
         return None
-    return archive
+    return file_name
 
 def load_chat_archives() -> List[Dict[str, Any]]:
     archives: List[Dict[str, Any]] = []
@@ -202,8 +221,18 @@ def load_chat_archives() -> List[Dict[str, Any]]:
                     logger.error(f"读取对话文件失败 {filename}: {e}")
     except Exception as e:
         logger.error(f"读取对话目录失败: {e}")
-    archives.sort(key=lambda x: x.get("timestamp", ""), reverse=True)
+    archives.sort(key=lambda x: x.get("updated_at") or x.get("timestamp", ""), reverse=True)
     return archives
+
+def delete_chat_archive(file_name: Optional[str]) -> None:
+    if not file_name:
+        return
+    file_path = os.path.join(config.CHAT_DIR, file_name)
+    try:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+    except Exception as e:
+        logger.error(f"删除对话文件失败 {file_path}: {e}")
 
 def delete_record_files(files: Dict[str, str]) -> None:
     for key, directory in (("txt", config.TXT_DIR), ("wav", config.WAV_DIR), ("md", config.MD_DIR)):
@@ -675,37 +704,79 @@ elif st.session_state.active_tab == "chat":
     with col1:
         if st.button("返回主界面", key="back_to_main", use_container_width=True):
             if st.session_state.chat_history:
-                save_chat_archive(st.session_state.chat_history.copy())
+                archive_file = save_chat_archive(
+                    st.session_state.chat_history.copy(),
+                    st.session_state.current_chat_archive
+                )
+                if archive_file:
+                    st.session_state.current_chat_archive = archive_file
             st.session_state.active_tab = "main"
             st.rerun()
     
     with col2:
         if st.button("开启新对话", key="new_chat", use_container_width=True):
             if st.session_state.chat_history:
-                save_chat_archive(st.session_state.chat_history.copy())
+                archive_file = save_chat_archive(
+                    st.session_state.chat_history.copy(),
+                    st.session_state.current_chat_archive
+                )
+                if archive_file:
+                    st.session_state.current_chat_archive = archive_file
             st.session_state.chat_history = []
+            st.session_state.current_chat_archive = None
             st.rerun()
 
     with col3:
         if st.button("保存对话", key="save_chat", use_container_width=True):
             if st.session_state.chat_history:
-                save_chat_archive(st.session_state.chat_history.copy())
+                archive_file = save_chat_archive(
+                    st.session_state.chat_history.copy(),
+                    st.session_state.current_chat_archive
+                )
+                if archive_file:
+                    st.session_state.current_chat_archive = archive_file
                 st.success("对话已存档")
             else:
                 st.info("当前没有可保存的对话")
 
     with st.expander("🗂 对话存档", expanded=False):
+        if st.session_state.pending_chat_delete:
+            pending = st.session_state.pending_chat_delete
+            st.warning(f"确认删除对话存档：{pending.get('label', '该对话')}？此操作不可撤销。")
+            col_confirm, col_cancel = st.columns([1, 1])
+            with col_confirm:
+                if st.button("确认删除", key="confirm_chat_delete", type="primary", use_container_width=True):
+                    delete_chat_archive(pending.get("file"))
+                    if st.session_state.current_chat_archive == pending.get("file"):
+                        st.session_state.current_chat_archive = None
+                        st.session_state.chat_history = []
+                    st.session_state.pending_chat_delete = None
+                    st.rerun()
+            with col_cancel:
+                if st.button("取消", key="cancel_chat_delete", use_container_width=True):
+                    st.session_state.pending_chat_delete = None
+                    st.rerun()
+            st.divider()
+
         archives = load_chat_archives()
         if archives:
             for idx, chat in enumerate(archives):
                 chat_name = chat.get("name", f"对话 {idx+1}")
-                timestamp = chat.get("timestamp", "")
-                col_a, col_b = st.columns([6, 1])
+                timestamp = chat.get("updated_at") or chat.get("timestamp", "")
+                col_a, col_b, col_c = st.columns([6, 1, 1])
                 with col_a:
                     st.markdown(f"**{chat_name}**  \n{timestamp}")
                 with col_b:
                     if st.button("加载", key=f"load_chat_archive_{idx}", use_container_width=True):
                         st.session_state.chat_history = chat.get("messages", [])
+                        st.session_state.current_chat_archive = chat.get("file")
+                        st.rerun()
+                with col_c:
+                    if st.button("删除", key=f"delete_chat_archive_{idx}", use_container_width=True):
+                        st.session_state.pending_chat_delete = {
+                            "label": chat_name,
+                            "file": chat.get("file")
+                        }
                         st.rerun()
         else:
             st.info("暂无存档对话")

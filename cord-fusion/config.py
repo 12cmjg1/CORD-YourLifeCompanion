@@ -19,6 +19,7 @@ class Config:
     TXT_DIR = os.path.join(DATA_DIR, "TXT")
     WAV_DIR = os.path.join(DATA_DIR, "WAV")
     MD_DIR = os.path.join(DATA_DIR, "MD")
+    CHAT_DIR = os.path.join(DATA_DIR, "CHAT")
     
     # API密钥
     DASHSCOPE_KEY = os.getenv("DASHSCOPE_KEY")
@@ -43,7 +44,7 @@ class Config:
     @classmethod
     def ensure_directories(cls) -> None:
         """确保必要的目录存在"""
-        for directory in [cls.DATA_DIR, cls.TXT_DIR, cls.WAV_DIR, cls.MD_DIR]:
+        for directory in [cls.DATA_DIR, cls.TXT_DIR, cls.WAV_DIR, cls.MD_DIR, cls.CHAT_DIR]:
             os.makedirs(directory, exist_ok=True)
 
 # 创建配置实例

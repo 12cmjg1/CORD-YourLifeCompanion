@@ -17,7 +17,7 @@
 - 调试模式：可返回记忆片段与摘要，便于排查
 - 用户级清理：支持删除指定用户的全部记忆与索引
 
-**你提出的修改建议（已落地）**
+**已落地的功能**
 - 每周总结旧对话为摘要，并在每次对话前回顾
 - 对话可选择调试模式与普通模式
 - 回答风格可自定义，默认不冗长
@@ -162,9 +162,9 @@ docker exec -it memory-system-ollama-1 ollama pull nomic-embed-text
 - 周摘要产生后会将旧的 episodic + semantic 归档，以降低存储与检索噪声
 
 **常见问题**
-- 可以切换模型吗：可以，`.env` 或前端模型按钮都支持切换
-- 摘要默认用什么：默认 `SUMMARY_PROVIDER=ollama`
-- 是否可替换数据库：可以，SQLite 可升级为 PostgreSQL + pgvector
+- 切换模型：可以，`.env` 或前端模型按钮都支持切换
+- 摘要默认 `SUMMARY_PROVIDER=ollama`
+- 可替换数据库：SQLite 可升级为 PostgreSQL + pgvector
 
 **参考**
 - `Sessions and memory.js`：记忆体系与设计思路参考文档
